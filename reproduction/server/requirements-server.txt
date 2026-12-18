@@ -1,0 +1,6 @@
+# Install CUDA-enabled torch/torchvision separately, as described in README-server.md.
+torch==2.6.0
+torchvision==0.21.0
+ultralytics==8.3.99
+numpy==1.26.4
+opencv-python==4.11.0.86
