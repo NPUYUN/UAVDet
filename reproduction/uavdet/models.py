@@ -17,10 +17,10 @@ from ultralytics.utils.ops import make_divisible
 from ultralytics.utils.torch_utils import initialize_weights
 
 from .final_blocks import RCSAB, ResidualConverse2D, add_hhfnet_layers
-from .mcn import C3SFCE, MCN_BASES, MPBFC2f, DynamicConcat
+from .mcn import C3SFCE, MCN_BASES, MCN_DIRECT_DETAILS, MPBFC2f, DynamicConcat
 
 FINAL_VARIANTS = ("repvit-final", "hhfnet-final")
-CHECKPOINT_RECIPE = FINAL_VARIANTS + tuple(MCN_BASES)
+CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES)
 
 THESIS_REP_STAGES = (
     "repvit-thesis-backbone",
@@ -420,7 +420,9 @@ def _thesis_repvit_backbone(channels):
 def _detector_graph(variant, channels, nc):
     """Build the channels and routes shared by the reconstructed PAN models."""
     final_rep = variant == "repvit-final"
-    if final_rep:
+    if final_rep or variant == "repvit-pan":
+        # The supplied 13/16/19 PAN is the earlier P2-P4 graph. Keep its
+        # original training recipe accessible under repvit-thesis-p2-p4.
         variant = REP_VIT_THESIS_P2_HEAD
     use_repvit = variant in REP_VIT_VARIANTS
     supplied_backbone = variant == REP_VIT_THESIS_P2_HEAD
@@ -636,14 +638,14 @@ class ReproductionDetectionModel(DetectionModel):
         graph = "repvit-compact-conv" if variant == "compact-c3k2" else MCN_BASES.get(variant, variant)
         self.model, self.save = _detector_graph(graph, ch, nc)
         if variant in MCN_BASES:
-            # Keep the seed-matched base graph, including the two distinct Detect layouts.
+            # Keep the seed-matched base graph, including its original Detect routes.
             # These four fusions have the same indices but different input widths.
             for i in (9, 12, 15, 18):
                 if not isinstance(self.model[i], Concat):
                     raise ValueError(f"Expected a pyramid concatenation at layer {i}")
                 self._replace_stage(i, DynamicConcat())
             context = C3SFCE(
-                128, use_attention=variant != "hhfnet-mcn-no-attn", refine_details=variant != "hhfnet-mcn-v2"
+                128, use_attention=variant != "hhfnet-mcn-no-attn", refine_details=variant not in MCN_DIRECT_DETAILS
             )
             self._replace_stage(7, nn.Sequential(self.model[7], context))
             self._replace_stage(10, nn.Sequential(self.model[10], MPBFC2f(64)))

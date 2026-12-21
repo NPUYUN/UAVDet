@@ -87,6 +87,7 @@ REP_VIT_THESIS_P2_JOBS = [("dut", "repvit-thesis-p2-p4")]
 FINAL_DUT_JOBS = [("dut", "repvit-final"), ("dut", "hhfnet-final")]
 MCN_DUT_JOBS = [("dut", "repvit-mcn"), ("dut", "hhfnet-mcn")]
 HHFNET_MCN_V2_JOBS = [("dut", "hhfnet-mcn-v2")]
+REP_VIT_PAN_JOBS = [("dut", "repvit-pan-mcn-v2"), ("dut", "repvit-pan")]
 MAP_KEYS = ("metrics/mAP50(B)", "metrics/mAP50-95(B)")
 
 
@@ -179,7 +180,8 @@ def execute(gpu, dataset, model, seed=0, gpu_queue=None, train_cards=1, workers=
                 with (LOGS / f"{name}-{phase}.log").open("x") as log:
                     entry = [sys.executable, "-u", "-m", "uavdet.experiment"]
                     if count > 1 and model in (
-                        "repvit-p4-backbone", "repvit-p2-p4", "repvit-thesis-p2-p4", "hhfnet-mcn-v2"
+                        "repvit-p4-backbone", "repvit-p2-p4", "repvit-thesis-p2-p4", "hhfnet-mcn-v2",
+                        "repvit-pan", "repvit-pan-mcn-v2",
                     ):
                         # Start each rank in the custom CLI so it builds the chosen variant.
                         entry = [sys.executable, "-u", "-m", "torch.distributed.run", "--standalone",
@@ -317,6 +319,7 @@ def main():
     suites["final-dut"] = FINAL_DUT_JOBS
     suites["mcn-dut"] = MCN_DUT_JOBS
     suites["hhfnet-mcn-v2-dut"] = HHFNET_MCN_V2_JOBS
+    suites["repvit-pan-dut"] = REP_VIT_PAN_JOBS
     parser.add_argument("--suite", choices=suites, default="thesis")
     parser.add_argument("--reference-weights", type=Path, help="seed-0 hhfnet-neck-only best.pt for layer selection")
     parser.add_argument("--priority-plan", type=Path, help="Give active jobs in this earlier plan first use of their GPUs")
@@ -333,7 +336,8 @@ def main():
                               for ds, model in schedule for suffix in ("", "-test")):
         raise RuntimeError("Use a new experiment directory for this batch")
     train_cards = 2 if suite in (
-        "yolo11n-p5-dut", "repvit-p4-dut", "repvit-p2-dut", "repvit-thesis-p2-dut", "hhfnet-mcn-v2-dut"
+        "yolo11n-p5-dut", "repvit-p4-dut", "repvit-p2-dut", "repvit-thesis-p2-dut", "hhfnet-mcn-v2-dut",
+        "repvit-pan-dut",
     ) else 1
     queued = train_cards == 2 or suite in ("hhfnet-p3-sampling-dut", "repvit-scales-dut")
     if args.priority_plan and not queued:
@@ -356,8 +360,10 @@ def main():
                 train_batch=32, test_batch=1, seed=0, workers=4)
     if paired:
         plan.update(workers=8, train_gpus_per_job=1, test_gpus_per_job=1)
-    if paired or suite == "hhfnet-mcn-v2-dut":
+    if paired or suite in ("hhfnet-mcn-v2-dut", "repvit-pan-dut"):
         plan.update(pretrained=False, imgsz=640, optimizer="auto", amp=False, augment="checkpoint")
+    if suite == "repvit-pan-dut":
+        plan.update(max_concurrent_jobs=1, reference="repvit-pan")
     if queued:
         plan.update(gpu_selection="idle at each phase", priority_plan=str(args.priority_plan.resolve()) if args.priority_plan else None,
                     train_gpus_per_job=train_cards, test_gpus_per_job=1)
@@ -366,6 +372,14 @@ def main():
         with ThreadPoolExecutor(max_workers=len(schedule)) as pool:
             jobs = [pool.submit(execute, gpu, *job, workers=plan["workers"]) for gpu, job in zip(cards, schedule)]
             results = [job.result() for job in jobs]
+    elif suite == "repvit-pan-dut":
+        # One two-rank experiment at a time, even if all four cards are free.
+        results = []
+        for job in schedule:
+            result = execute(None, *job, gpu_queue=gpu_queue, train_cards=train_cards, workers=plan["workers"])
+            results.append(result)
+            if result["phase"] != "completed":
+                break
     elif queued:
         with ThreadPoolExecutor(max_workers=len(schedule)) as pool:
             jobs = [pool.submit(execute, None, *job, gpu_queue=gpu_queue, train_cards=train_cards) for job in schedule]
@@ -379,6 +393,10 @@ def main():
         write_base_comparison(results, matched_reference=True)
     if passed and suite == "repvit-scales-dut":
         write_scale_comparison(results)
+    if passed and suite == "repvit-pan-dut":
+        scores = {r["model"]: tuple(100 * r["metrics"][key] for key in MAP_KEYS) for r in results}
+        rows = [(name, *scores[name]) for name in ("repvit-pan", "repvit-pan-mcn-v2")]
+        write_map_rows(LOGS / "dut-repvit-pan-test-map.csv", rows, scores["repvit-pan"])
     if passed and suite == "yolo11n-p5-dut":
         scores = {r["model"]: tuple(100 * r["metrics"][key] for key in MAP_KEYS) for r in results}
         rows = [(name, *scores[name]) for name in ("baseline", "yolo11n-no-p5")]

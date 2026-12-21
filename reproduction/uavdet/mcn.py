@@ -14,10 +14,12 @@ from ultralytics.nn.modules.block import ABlock
 
 MCN_BASES = {
     "repvit-mcn": "repvit-final",
+    "repvit-pan-mcn-v2": "repvit-pan",
     "hhfnet-mcn": "hhfnet-final",
     "hhfnet-mcn-v2": "hhfnet-final",
     "hhfnet-mcn-no-attn": "hhfnet-final",
 }
+MCN_DIRECT_DETAILS = frozenset({"hhfnet-mcn-v2", "repvit-pan-mcn-v2"})
 
 
 class MPBFC2f(nn.Module):
