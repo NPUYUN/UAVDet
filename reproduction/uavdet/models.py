@@ -17,10 +17,14 @@ from ultralytics.utils.ops import make_divisible
 from ultralytics.utils.torch_utils import initialize_weights
 
 from .final_blocks import RCSAB, ResidualConverse2D, add_hhfnet_layers
-from .mcn import C3SFCE, MCN_BASES, MCN_DIRECT_DETAILS, MPBFC2f, DynamicConcat
+from .mcn import (
+    A2_P4_BASES, MCN_BASES, MCN_DIRECT_DETAILS, P2_HAAR_BASES, P4_REPLACEMENTS, RELAN_BASES,
+    C3SFCE, DynamicConcat, HaarDetailUpsample, MPBFC2f, P4A2C2f, P4RELAN,
+)
 
 FINAL_VARIANTS = ("repvit-final", "hhfnet-final")
-CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES)
+V2_VARIANTS = {**RELAN_BASES, **P4_REPLACEMENTS, **P2_HAAR_BASES}
+CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES) + tuple(V2_VARIANTS)
 
 THESIS_REP_STAGES = (
     "repvit-thesis-backbone",
@@ -635,20 +639,37 @@ class ReproductionDetectionModel(DetectionModel):
         BaseModel.__init__(self)
         self.yaml = {"uavdet_variant": variant, "nc": nc, "ch": ch}
         self.task = "detect"
-        graph = "repvit-compact-conv" if variant == "compact-c3k2" else MCN_BASES.get(variant, variant)
+        base = V2_VARIANTS.get(variant, variant)
+        graph = "repvit-compact-conv" if variant == "compact-c3k2" else MCN_BASES.get(base, base)
         self.model, self.save = _detector_graph(graph, ch, nc)
-        if variant in MCN_BASES:
+        if base in MCN_BASES:
             # Keep the seed-matched base graph, including its original Detect routes.
             # These four fusions have the same indices but different input widths.
             for i in (9, 12, 15, 18):
                 if not isinstance(self.model[i], Concat):
                     raise ValueError(f"Expected a pyramid concatenation at layer {i}")
                 self._replace_stage(i, DynamicConcat())
+            # Only the original -a2-p4 control disables LL attention. The -ll
+            # variant retains the complete V2 neck, including the same MLP.
             context = C3SFCE(
-                128, use_attention=variant != "hhfnet-mcn-no-attn", refine_details=variant not in MCN_DIRECT_DETAILS
+                128, use_attention=base != "hhfnet-mcn-no-attn" and variant not in A2_P4_BASES,
+                refine_details=base not in MCN_DIRECT_DETAILS,
             )
             self._replace_stage(7, nn.Sequential(self.model[7], context))
             self._replace_stage(10, nn.Sequential(self.model[10], MPBFC2f(64)))
+        if variant in P2_HAAR_BASES:
+            if not isinstance(self.model[11], nn.Upsample) or self.model[11].mode != "nearest":
+                raise ValueError("Expected P3 to P2 nearest upsampling at layer 11")
+            with torch.random.fork_rng(devices=[]):
+                self._replace_stage(11, HaarDetailUpsample(64))
+        elif variant in P4_REPLACEMENTS:
+            # Replace the stride-one RepViTBlock / RFA. Preserve HHFNet's layer 18 tap.
+            with torch.random.fork_rng(devices=[]):
+                self._replace_stage(6, P4A2C2f())
+        elif variant in RELAN_BASES:
+            # Insert after building V2 so all shared weights keep their original seed.
+            with torch.random.fork_rng(devices=[]):
+                self._replace_stage(6, nn.Sequential(self.model[6], P4RELAN()))
         if variant == "compact-c3k2":
             for index, width in ((2, 24), (4, 64), (6, 64), (8, 88)):
                 deep = index >= 6

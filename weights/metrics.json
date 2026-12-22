@@ -1,0 +1,13 @@
+{
+  "split": "test",
+  "imgsz": 640,
+  "batch": 1,
+  "images": 2200,
+  "parameters": 748839,
+  "metrics/mAP50(B)": 0.9189368499140277,
+  "metrics/mAP50-95(B)": 0.6086632238313833,
+  "fitness": 0.6396905864396478,
+  "model": "repvit-pan-mcn-v2-p2-haar",
+  "sha256": "b971e0179050a195428495ca2233bf2ff2e433b35efc4cf2d10cb173b94bdd10",
+  "source_manifest": "c1151358a20ceea38c933aab40f7310e2d3a3caad56a8ef568dc1a4ee72848fa"
+}

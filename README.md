@@ -1,5 +1,20 @@
 # UAVDet
 
+## repvit-pan-mcn-v2-p2-haar
+
+[下载本分支最佳权重](weights/best.pt) · [DUT 测试指标和 SHA-256](weights/metrics.json) · [训练说明](reproduction/README.md)
+
+DUT Anti-UAV 测试集 2,200 张，mAP50 **91.8937%**，mAP50–95 **60.8663%**，Fitness **0.639691**。按 0.1 × mAP50 + 0.9 × mAP50–95 在本系列已测版本中选出。相对原 V2，mAP50 略降，mAP50–95 略升。仅测 seed 0。
+
+第 11 层使用 HaarDetailUpsample 进行 P3 到 P2 上采样。双卡训练 100 轮，总 batch 32，输入 640。使用验证集选出的 best.pt 单卡评估。发布权重已将训练目录改为相对路径。
+
+准备好 DUT 数据和依赖后，在本分支执行以下命令。
+
+```bash
+cd reproduction
+python -m uavdet.experiment eval --dataset dut --split test --weights ../weights/best.pt --device 0 --batch 1 --name repvit-pan-mcn-v2-p2-haar-test
+```
+
 面向低空复杂场景的无人机目标检测研究项目，围绕“轻量化 + 高精度 + 实时性”开展算法、数据与系统一体化设计。
 
 ## 项目简介

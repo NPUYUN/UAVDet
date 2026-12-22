@@ -9,7 +9,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 from ultralytics.nn.modules import Conv
-from ultralytics.nn.modules.block import ABlock
+from ultralytics.nn.modules.block import A2C2f, ABlock
 
 
 MCN_BASES = {
@@ -20,6 +20,54 @@ MCN_BASES = {
     "hhfnet-mcn-no-attn": "hhfnet-final",
 }
 MCN_DIRECT_DETAILS = frozenset({"hhfnet-mcn-v2", "repvit-pan-mcn-v2"})
+RELAN_BASES = {
+    "repvit-pan-mcn-v2-relan": "repvit-pan-mcn-v2",
+    "hhfnet-mcn-v2-relan": "hhfnet-mcn-v2",
+}
+A2_P4_BASES = {f"{name}-a2-p4": name for name in RELAN_BASES.values()}
+A2_P4_LL_BASES = {f"{variant}-ll": base for variant, base in A2_P4_BASES.items()}
+P4_REPLACEMENTS = {**A2_P4_BASES, **A2_P4_LL_BASES}
+P2_HAAR_BASES = {f"{name}-p2-haar": name for name in RELAN_BASES.values()}
+
+
+class HaarDetailUpsample(nn.Module):
+    """Upsample P3 by two, preserving the mean of each corresponding P2 cell group."""
+
+    def __init__(self, channels=64):
+        super().__init__()
+        # Three detail coefficients per channel. Zero starts exactly at V2 nearest.
+        self.detail = nn.Conv2d(channels, 3 * channels, 3, padding=1, groups=channels, bias=False)
+        nn.init.zeros_(self.detail.weight)
+
+    def forward(self, x):
+        # Ignore flat features, including on image boundaries.
+        contrast = x - F.avg_pool2d(x, 3, stride=1, padding=1, count_include_pad=False)
+        lh, hl, hh = self.detail(contrast).unflatten(1, (x.shape[1], 3)).unbind(2)
+        # Inverse Haar with LL = 2*x. PixelShuffle expects TL, TR, BL, BR.
+        residual = torch.stack((lh + hl + hh, -lh + hl - hh,
+                                lh - hl - hh, -lh - hl + hh), dim=2)
+        return F.pixel_shuffle((x.unsqueeze(2) + 0.5 * residual).flatten(1, 2), 2)
+
+
+class P4A2C2f(A2C2f):
+    """A stride-16 feature extractor with two area-attention blocks."""
+
+    def __init__(self, *, residual=False):
+        super().__init__(128, 128, n=1, a2=True, area=4, residual=residual, mlp_ratio=2.0, e=0.5)
+
+    def forward(self, x):
+        h, w = x.shape[-2:]
+        # Stride-16 rectangular inputs may not divide evenly into four areas.
+        if (h * w) % 4:
+            x = F.pad(x, (0, w % 2, 0, h % 2))
+        return super().forward(x)[..., :h, :w]
+
+
+class P4RELAN(P4A2C2f):
+    """Keep the previous stacked variant and its serialized checkpoints loadable."""
+
+    def __init__(self):
+        super().__init__(residual=True)
 
 
 class MPBFC2f(nn.Module):
