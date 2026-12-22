@@ -6,13 +6,17 @@ import os
 import shutil
 import tempfile
 from argparse import Namespace
-from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from copy import copy, deepcopy
+from itertools import islice
 from pathlib import Path
 
 import torch
 import yaml
-from ultralytics.data.utils import img2label_paths
+from ultralytics.data.utils import check_det_dataset, img2label_paths
 from ultralytics.models.yolo.detect import DetectionTrainer, DetectionValidator
+from ultralytics.nn.autobackend import AutoBackend
 
 from .data import PREPARED_ROOT
 from .final_weights import load_detector, read_original
@@ -67,7 +71,9 @@ class UAVDetTrainer(DetectionTrainer):
 class UAVDetValidator(DetectionValidator):
     def __call__(self, *args, **kwargs):
         try:
-            return super().__call__(*args, **kwargs)
+            result = super().__call__(*args, **kwargs)
+            self.metrics.images_seen = self.seen
+            return result
         finally:
             shutdown_data_loader(getattr(self, "dataloader", None))
 
@@ -219,17 +225,79 @@ def check_startup(args, overrides, folder):
     }, ensure_ascii=False))
 
 
+@torch.inference_mode()
+def _predict_one(backend, validator, batch):
+    # Inference mode and the current CUDA device are thread-local.
+    device = validator.device
+    with torch.cuda.device(device) if device.type == "cuda" else nullcontext():
+        image = validator.preprocess(batch.copy())["img"]
+        return [p.cpu() for p in validator.postprocess(backend(image))]
+
+
+@torch.inference_mode()
+def evaluate_parallel(model, args, devices):
+    """Keep the batch-1 rectangular loader and compute a single dataset-wide AP."""
+    collector = UAVDetValidator(args=dict(
+        data=str(args.data.resolve(strict=True)), split=args.split, imgsz=args.imgsz,
+        batch=1, workers=args.workers, rect=True, half=False, iou=0.7, plots=False,
+        project=str(args.project.resolve()), name=args.name, mode="val", task="detect",
+    ))
+    collector.training = False
+    collector.device = torch.device("cpu")
+    collector.data = check_det_dataset(collector.args.data, autodownload=False)
+    collector.stride = max(int(model.stride.max()), 32)
+    collector.init_metrics(model)
+    workers = []
+    for device in devices:
+        validator = copy(collector)
+        validator.device = device
+        backend = AutoBackend(weights=deepcopy(model), device=device, fp16=False, verbose=False).eval()
+        backend.warmup(imgsz=(1, 3, args.imgsz, args.imgsz))
+        workers.append((backend, validator))
+    counts = [0] * len(devices)
+    loader = collector.get_dataloader(collector.data[args.split], 1)
+    try:
+        iterator = iter(loader)
+        with ThreadPoolExecutor(max_workers=len(devices)) as pool:
+            while batches := list(islice(iterator, len(devices))):
+                futures = [pool.submit(_predict_one, *worker, batch)
+                           for worker, batch in zip(workers, batches)]
+                # Preserve original order, including confidence ties and an odd final image.
+                for i, (batch, future) in enumerate(zip(batches, futures)):
+                    collector.update_metrics(future.result(), batch)
+                    counts[i] += 1
+                if collector.seen % 200 == 0 or collector.seen == len(loader.dataset):
+                    print(f"{args.split}: {collector.seen}/{len(loader.dataset)} images, per device {counts}")
+        if collector.seen != len(loader.dataset) or sum(counts) != collector.seen:
+            raise RuntimeError("Incomplete parallel evaluation")
+        collector.get_stats()
+        return collector.metrics, counts
+    finally:
+        shutdown_data_loader(loader)
+
+
 def evaluate(args):
     checkpoint = args.weights.resolve(strict=True)
     model = load_detector(checkpoint)
     parameters = sum(parameter.numel() for parameter in model.model.parameters())
-    metrics = model.val(
-        validator=UAVDetValidator,
-        data=str(args.data.resolve(strict=True)), split=args.split, imgsz=args.imgsz,
-        batch=args.batch, device=args.device, workers=args.workers, iou=0.7,
-        project=str(args.project.resolve()), name=args.name, plots=args.plots,
-    )
-    speed = {stage: float(value) for stage, value in metrics.speed.items()}
+    extra = {}
+    if args.device and "," in args.device:
+        ids = args.device.split(",")
+        if os.environ.get("CUDA_VISIBLE_DEVICES") != args.device or torch.cuda.device_count() != len(ids):
+            raise RuntimeError("Expected exactly the selected CUDA devices to be visible")
+        devices = [torch.device("cuda", i) for i in range(len(ids))]
+        metrics, counts = evaluate_parallel(model.model, args, devices)
+        extra = {"images_per_gpu": dict(zip(ids, counts)), "images": sum(counts)}
+        speed = {}  # Parallel throughput cannot be reported as single-image latency.
+    else:
+        metrics = model.val(
+            validator=UAVDetValidator,
+            data=str(args.data.resolve(strict=True)), split=args.split, imgsz=args.imgsz,
+            batch=args.batch, device=args.device, workers=args.workers, iou=0.7,
+            project=str(args.project.resolve()), name=args.name, plots=args.plots,
+        )
+        extra["images"] = int(metrics.images_seen)
+        speed = {stage: float(value) for stage, value in metrics.speed.items()}
     pipeline_ms = sum(speed.get(stage, 0.0) for stage in ("preprocess", "inference", "postprocess"))
     summary = {
         "weights": str(checkpoint),
@@ -239,6 +307,7 @@ def evaluate(args):
         "batch": args.batch,
         "device": str(args.device or "auto"),
         "parameters": parameters,
+        **extra,
         "checkpoint_mb": checkpoint.stat().st_size / 1_000_000,
         **{key: float(value) for key, value in metrics.results_dict.items()},
         "speed_ms_per_image": speed,
@@ -260,7 +329,7 @@ def common_options(parser):
     dataset_input.add_argument("--data", type=Path, help="Prepared Ultralytics dataset YAML.")
     dataset_input.add_argument("--dataset", choices=("dut", "detfly"), help="Use a locally prepared thesis dataset.")
     parser.add_argument("--imgsz", type=int, default=640)
-    parser.add_argument("--device", help="Device, e.g. 0 or cpu. YAML model training also accepts 0,1.")
+    parser.add_argument("--device", help="Device, e.g. 0, cpu or 0,1 for DDP training or parallel evaluation.")
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--project", type=Path, default=Path("runs"))
     parser.add_argument("--name")
@@ -314,14 +383,21 @@ def main():
         if not args.data.is_file():
             parser.error(f"dataset YAML not found: {args.data}. Run python -m uavdet.data first.")
     if args.device and "," in args.device:
-        if args.action != "train" or args.resume or args.check_only:
+        devices = args.device.split(",")
+        if not all(i.isdecimal() for i in devices) or len(set(devices)) != len(devices):
+            parser.error("--device must list distinct GPU indices")
+        if args.action == "eval":
+            if args.batch != 1 or args.plots:
+                parser.error("parallel evaluation requires --batch 1 without --plots")
+            if torch.cuda.is_initialized() and os.environ.get("CUDA_VISIBLE_DEVICES") != args.device:
+                parser.error("CUDA already initialized with a different device list")
+            os.environ["CUDA_VISIBLE_DEVICES"] = args.device
+            return args.run(args)
+        if args.resume or args.check_only:
             parser.error("multi-GPU is supported for fresh model training")
         custom_ddp = args.model in REP_VIT_P4_VARIANTS + CHECKPOINT_RECIPE and "LOCAL_RANK" in os.environ
         if args.model not in STOCK_MODELS and not custom_ddp:
             parser.error("launch a supported custom variant with torch.distributed.run")
-        devices = args.device.split(",")
-        if not all(i.isdecimal() for i in devices) or len(set(devices)) != len(devices):
-            parser.error("--device must list distinct GPU indices for multi-GPU training")
         batch = args.batch if args.batch is not None else 32
         if batch <= 0 or batch % len(devices):
             parser.error("--batch must be positive and divisible by the number of GPUs")

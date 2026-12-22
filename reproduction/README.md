@@ -92,6 +92,19 @@ python -u server/run_thesis_ablation.py --suite mcn-dut
 
 只对比 `runs/dut-*-mcn-test/metrics.json` 中的 mAP50 与 mAP50–95，检查 `server-logs/summary.json` 中两组都完成。历史对照为同名 final 模型的独立 DUT 测试结果。
 
+### RepViT-Drone 的 P2、P3、P4 对照
+
+两组共用[八层骨干](uavdet/repvit-thesis-p2-p4-backbone.yaml)，按 n 规格使用深度倍率 0.5 和宽度倍率 0.25。两次最近邻上采样分别融合第 4、2 层，随后两次 3×3 步长 2 的卷积分别融合第 10、7 层。第 10、13、16、19 层的 C3k2 各重复一次，仅最后一处启用 C3k。Detect 直接读取第 13、16、19 层，640 输入下分辨率依次为 160、80、40，步长为 4、8、16。
+
+| 模型名 | 变化 | 单类训练参数总量 |
+| --- | --- | ---: |
+| `repvit-pan` | 沿用 `repvit-thesis-p2-p4` 的结构，训练设置与本次 MCN V2 对齐 | 711,883 |
+| `repvit-pan-mcn-v2` | 第 7 层 SPPF 后追加 C3SFCE，第 10 层追加 MPBFC2f，第 9、12、15、18 层采用动态加权拼接 | 747,111 |
+
+V2 只对 Haar 低频使用 YOLO12 的 ABlock，三个细节子带原样送入逆变换。两组均省去 `repvit-final` 的 ResidualConverse2D、颈部 RepViTBlock 和检测前的 RCSAB。旧版模型名和训练设置保持不变。
+
+在新实验目录执行 `python -u server/run_thesis_ablation.py --suite repvit-pan-dut`。先跑 MCN V2，再跑对照。每组等两张空闲卡进行 DDP 训练，总 batch 32，输入 640，seed 0，100 轮，从头训练，使用与 final 相同的增强和优化器设置。每次训练后在一张空闲卡上以 batch 1 评估 DUT 测试集。两组完成后查看 `server-logs/dut-repvit-pan-test-map.csv`，差值为相对 `repvit-pan` 的百分点变化。
+
 ### HHFNet-MCN 后续单因素对照
 
 保留原模型名 `hhfnet-mcn` 和旧权重的计算路径。以下两个选项均以它为参照，沿用相同训练配置、P3 模块、四处动态拼接和两路 P2 加一路 P4 的检测头。原服务器套件 `mcn-dut` 仍只选择上表两组。
@@ -104,6 +117,52 @@ python -u server/run_thesis_ablation.py --suite mcn-dut
 用 `python -m unittest discover -s tests -p test_mcn.py -v` 检查共享参数初始化、细节子带重建、前向和梯度。复用原版权重进行的验证集推理仅用于检查模块敏感性。
 
 在新实验目录下执行 `python -u server/run_thesis_ablation.py --suite hhfnet-mcn-v2-dut`，仅运行 HHFNet-MCN V2。调度器等两张 GPU 空闲后启动两个 DDP 进程，共同在 DUT 上从头训练 100 轮，总 batch 32。训练结束后自动用一张空闲卡加载 `best.pt` 做一次独立测试，batch 1。查看 `server-logs/dut-hhfnet-mcn-v2.json` 的 `train_gpu` 和 `test_gpu` 确认各阶段实际用卡，测试结果在 `runs/dut-hhfnet-mcn-v2-test/metrics.json`。
+
+## MCN V2 加入 YOLOv12 区域注意力和 R-ELAN
+
+在 `repvit-pan-mcn-v2` 和 `hhfnet-mcn-v2` 的第 6 层输出后、SPPF 前各插入一个 `P4RELAN`。输入为 640 时，该模块处理 128×40×40 特征。它采用 Ultralytics 8.3.99 的 `A2C2f`，设置 `n=1, a2=True, area=4, residual=True, e=0.5`，内部有两个 ABlock。分支聚合后通过初值 0.01 的可学习通道权重加回输入。原 V2 的 Haar 高频直通、检测路由和特征拼接保留。两个实验分别测量这项组合改动在各自 V2 上的效果，无法单独归因给注意力或残差。
+
+| 新模型 | 原模型参数量 | 新模型参数量 |
+| --- | ---: | ---: |
+| `repvit-pan-mcn-v2-relan` | 747,111 | 846,055 |
+| `hhfnet-mcn-v2-relan` | 1,455,903 | 1,554,847 |
+
+在独立实验目录运行 `python -u server/run_thesis_ablation.py --suite mcn-v2-relan-dut`。每 15 秒检查一次，连续三次空闲的 GPU 才参与分配。每组使用两卡 DDP 从头训练 100 轮，总 batch 32，输入 640，seed 0，沿用 V2 的增强、优化器和精度设置。四卡空闲时两组可并行。训练期间用验证集选择 `best.pt`。
+
+独立测试也等待两张空闲卡。DUT 测试集按原顺序分给两张卡，每卡 1,100 张，每次处理一张。预测按原顺序汇总后在全集上统一计算 mAP。可在 `runs/dut-<新模型>-test/metrics.json` 检查 `images_per_gpu` 和两项 mAP。若在 `references/<原模型>.json` 放入对应 V2 的 DUT 测试指标，两组完成后会在 `server-logs/` 写出各自的 `dut-<新模型>-test-map.csv`，差值单位为百分点。
+
+## MCN V2 用 A2C2f 替换 P4 特征提取模块
+
+本轮从两份原 V2 结构出发，把第 6 层直接换成 `P4A2C2f`。第 5 层仍负责下采样。第 6 层输入和输出均为 128 通道，输入 640 时特征图为 40×40。HHFNet 第 18 层仍读取第 6 层。两组的 P2、P3、动态拼接和检测头连接均不变。
+
+| 变体 | 第 6 层原模块 | 原 V2 参数量 | 上轮叠加版 | 本轮替换版 |
+| --- | --- | ---: | ---: | ---: |
+| `repvit-pan-mcn-v2-a2-p4` | 步长为 1 的 RepViTBlock | 747,111 | 846,055 | 763,367 |
+| `hhfnet-mcn-v2-a2-p4` | ReceptiveFieldAggregator | 1,455,903 | 1,554,847 | 1,443,839 |
+
+区域注意力集中在第 6 层。第 7 层保留 SPPF、C3SFCE 空间分支、Haar 分解与逆变换，低频只保留原 MLP 和内部残差，三个高频子带直通。第 6 层的四区域设置和关闭块级缩放残差的选择参考 [YOLO12n 配置](https://github.com/ultralytics/ultralytics/blob/v8.3.99/ultralytics/cfg/models/12/yolo12.yaml)及[模型解析代码](https://github.com/ultralytics/ultralytics/blob/v8.3.99/ultralytics/nn/tasks.py#L1325-L1328)。为控制开销，本项目采用 `n=1`，保留两个 ABlock 的内部残差。该对照衡量整套替换方案，无法分别归因于第 6 层替换、外层残差或低频注意力调整。
+
+在独立实验目录运行 `python -u server/run_thesis_ablation.py --suite mcn-v2-a2-p4-dut`。沿用上轮 DUT 双卡训练和双卡测试设置，100 轮，seed 0，总 batch 32，测试每卡 batch 1。可将原 V2 和叠加版的测试指标分别放在 `references/<原模型>.json` 和 `references/<原模型>-relan.json`。运行结束后查看 `server-logs/dut-<新模型>-test-map.csv`，两项 mAP 的变化均相对原 V2 计算。
+
+## 保留 P4 替换，恢复 Haar 低频注意力
+
+`repvit-pan-mcn-v2-a2-p4-ll` 和 `hhfnet-mcn-v2-a2-p4-ll` 直接复用上轮替换版的第 6 层 A2C2f，仅将第 7 层 Haar 低频分支的 LowBandMLP 恢复为 V2 的 ABlock。输入 640 时该分支处理 32×20×20 的低频特征，单头、四区域。原 MLP、三个高频子带的直通路径、动态拼接和检测头保持不变。每组增加 5,984 个参数。单类 RepViT 和 HHFNet 分别为 769,351 和 1,449,823 个参数。
+
+在新实验目录运行 `python -u server/run_thesis_ablation.py --suite mcn-v2-a2-p4-ll-dut`。训练和测试均需两张空闲 GPU，沿用上一轮的 DUT 划分和训练设置。将原版、叠加版和上轮替换版各自的测试指标放到 `references/<模型名>.json`。训练后根据验证集所选 `best.pt` 对全量 DUT 测试集进行一次独立测试。
+
+- `server-logs/dut-<新模型>-ll-effect.csv` 对比恢复低频注意力前后，两者第 6 层相同。
+- `server-logs/dut-<新模型>-test-map.csv` 对比原 V2、叠加版、上轮替换版和本轮。对比本轮与原 V2 可以单独考察第 6 层替换。叠加版有额外残差，单独作为历史参照。
+
+## MCN V2 的 P3 到 P2 上采样对照
+
+两个变体只替换第 11 层，保留各自原 V2 的骨干、P4 低频注意力、融合路径和检测头。输入 640 时，`HaarDetailUpsample` 把 64×80×80 的特征图放大到 64×160×160。先减去局部均值，再用逐通道 3×3 卷积预测三个 Haar 细节系数。每个 2×2 输出块的均值保留对应的 P3 值。新增卷积从零开始，初始输出与最近邻插值相同。该设计用于检验小目标定位能否受益于局部细节。
+
+| 变体 | 原 V2 | 单类参数量 |
+| --- | --- | ---: |
+| `repvit-pan-mcn-v2-p2-haar` | `repvit-pan-mcn-v2` | 748,839 |
+| `hhfnet-mcn-v2-p2-haar` | `hhfnet-mcn-v2` | 1,457,631 |
+
+在新的实验目录运行 `python -u server/run_thesis_ablation.py --suite mcn-v2-p2-haar-dut`。与两份原 V2 一致，每组双卡训练 100 轮，输入 640，总 batch 32，seed 0。每个阶段先连续三次确认所需 GPU 空闲。训练完成后用验证集选出的 `best.pt` 单卡测试 DUT 全部 2,200 张，batch 1。将两个参照的独立测试指标放到 `references/<原模型名>.json`，即可在两组结束后查看 `server-logs/dut-<变体名>-test-map.csv`。按未舍入的 `0.1 × mAP50 + 0.9 × mAP50–95` 比较各自原版。
 
 ## 启动检查
 

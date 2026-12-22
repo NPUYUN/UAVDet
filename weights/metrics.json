@@ -1,0 +1,13 @@
+{
+  "split": "test",
+  "imgsz": 640,
+  "batch": 1,
+  "images": 2200,
+  "parameters": 1457631,
+  "metrics/mAP50(B)": 0.9399779544528394,
+  "metrics/mAP50-95(B)": 0.6496449986037537,
+  "fitness": 0.6786782941886623,
+  "model": "hhfnet-mcn-v2-p2-haar",
+  "sha256": "e6994b7b35faf743d143486e762b206a3f8d4025755f838c053fd7c49ebaaa64",
+  "source_manifest": "c1151358a20ceea38c933aab40f7310e2d3a3caad56a8ef568dc1a4ee72848fa"
+}
