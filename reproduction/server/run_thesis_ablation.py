@@ -93,14 +93,18 @@ RELAN_DUT_JOBS = [("dut", f"{base}-relan") for base in MCN_V2_MODELS]
 A2_P4_DUT_JOBS = [("dut", f"{base}-a2-p4") for base in MCN_V2_MODELS]
 A2_P4_LL_DUT_JOBS = [("dut", f"{base}-a2-p4-ll") for base in MCN_V2_MODELS]
 P2_HAAR_DUT_JOBS = [("dut", f"{base}-p2-haar") for base in MCN_V2_MODELS]
+P2_HAAR_NWD_DUT_JOBS = [("dut", "repvit-pan-mcn-v2-p2-haar-nwd")]
 MCN_DUAL_SUITES = {
     "mcn-v2-relan-dut": RELAN_DUT_JOBS,
     "mcn-v2-a2-p4-dut": A2_P4_DUT_JOBS,
     "mcn-v2-a2-p4-ll-dut": A2_P4_LL_DUT_JOBS,
     "mcn-v2-p2-haar-dut": P2_HAAR_DUT_JOBS,
+    "mcn-v2-p2-haar-nwd-dut": P2_HAAR_NWD_DUT_JOBS,
 }
-MCN_DUAL_BASES = {model: base for jobs in MCN_DUAL_SUITES.values()
+MCN_DUAL_BASES = {model: model.removesuffix("-nwd") if model.endswith("-nwd") else base
+                  for jobs in MCN_DUAL_SUITES.values()
                   for (_, model), base in zip(jobs, MCN_V2_MODELS)}
+SINGLE_TEST_JOBS = set(P2_HAAR_DUT_JOBS + P2_HAAR_NWD_DUT_JOBS)
 MAP_KEYS = ("metrics/mAP50(B)", "metrics/mAP50-95(B)")
 
 
@@ -217,7 +221,7 @@ def execute(gpu, dataset, model, seed=0, gpu_queue=None, train_cards=1, workers=
         if dataset == "dut" and model in MCN_DUAL_BASES:
             if metrics.get("images") != 2200 or len(set(state["train_gpu"].split(","))) != 2:
                 raise ValueError(f"Incomplete DUT experiment for {name}")
-            if (dataset, model) in P2_HAAR_DUT_JOBS:
+            if (dataset, model) in SINGLE_TEST_JOBS:
                 if "," in state["test_gpu"] or metrics.get("device") != state["test_gpu"]:
                     raise ValueError(f"Expected single-GPU evaluation for {name}")
             else:
@@ -395,7 +399,7 @@ def main():
         "repvit-pan-dut", *MCN_DUAL_SUITES,
     ) else 1
     # Match the original V2 baselines for the P2 upsampling ablation.
-    test_cards = 2 if suite in MCN_DUAL_SUITES and suite != "mcn-v2-p2-haar-dut" else 1
+    test_cards = 2 if suite in MCN_DUAL_SUITES and not SINGLE_TEST_JOBS.issuperset(schedule) else 1
     queued = train_cards == 2 or suite in ("hhfnet-p3-sampling-dut", "repvit-scales-dut")
     if args.priority_plan and not queued:
         parser.error("--priority-plan is supported by the queued suites")
@@ -422,6 +426,9 @@ def main():
         plan.update(pretrained=False, imgsz=640, optimizer="auto", amp=False, augment="checkpoint")
     if suite == "repvit-pan-dut":
         plan.update(max_concurrent_jobs=1, reference="repvit-pan")
+    if suite == "mcn-v2-p2-haar-nwd-dut":
+        plan.update(assigner="TinyNWDAssigner", nwd_scale_px=11, nwd_max_weight=0.25,
+                    fade_range_px=[16, 32], references=[MCN_DUAL_BASES[m] for _, m in schedule])
     if queued:
         plan.update(gpu_selection="idle at each phase", priority_plan=str(args.priority_plan.resolve()) if args.priority_plan else None,
                     train_gpus_per_job=train_cards, test_gpus_per_job=test_cards, consecutive_idle_checks=idle_checks)

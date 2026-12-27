@@ -28,6 +28,7 @@ A2_P4_BASES = {f"{name}-a2-p4": name for name in RELAN_BASES.values()}
 A2_P4_LL_BASES = {f"{variant}-ll": base for variant, base in A2_P4_BASES.items()}
 P4_REPLACEMENTS = {**A2_P4_BASES, **A2_P4_LL_BASES}
 P2_HAAR_BASES = {f"{name}-p2-haar": name for name in RELAN_BASES.values()}
+P2_HAAR_NWD_BASES = {'repvit-pan-mcn-v2-p2-haar-nwd': 'repvit-pan-mcn-v2-p2-haar'}
 
 
 class HaarDetailUpsample(nn.Module):

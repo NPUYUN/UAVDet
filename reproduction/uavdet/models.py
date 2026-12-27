@@ -16,15 +16,16 @@ from ultralytics.utils import yaml_load
 from ultralytics.utils.ops import make_divisible
 from ultralytics.utils.torch_utils import initialize_weights
 
+from .assignment import TinyNWDAssigner
 from .final_blocks import RCSAB, ResidualConverse2D, add_hhfnet_layers
 from .mcn import (
-    A2_P4_BASES, MCN_BASES, MCN_DIRECT_DETAILS, P2_HAAR_BASES, P4_REPLACEMENTS, RELAN_BASES,
+    A2_P4_BASES, MCN_BASES, MCN_DIRECT_DETAILS, P2_HAAR_BASES, P2_HAAR_NWD_BASES, P4_REPLACEMENTS, RELAN_BASES,
     C3SFCE, DynamicConcat, HaarDetailUpsample, MPBFC2f, P4A2C2f, P4RELAN,
 )
 
 FINAL_VARIANTS = ("repvit-final", "hhfnet-final")
 V2_VARIANTS = {**RELAN_BASES, **P4_REPLACEMENTS, **P2_HAAR_BASES}
-CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES) + tuple(V2_VARIANTS)
+CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES) + tuple(V2_VARIANTS) + tuple(P2_HAAR_NWD_BASES)
 
 THESIS_REP_STAGES = (
     "repvit-thesis-backbone",
@@ -639,6 +640,8 @@ class ReproductionDetectionModel(DetectionModel):
         BaseModel.__init__(self)
         self.yaml = {"uavdet_variant": variant, "nc": nc, "ch": ch}
         self.task = "detect"
+        # The NWD run uses the exact Haar graph. Retain its own name for training and resume.
+        variant = P2_HAAR_NWD_BASES.get(variant, variant)
         base = V2_VARIANTS.get(variant, variant)
         graph = "repvit-compact-conv" if variant == "compact-c3k2" else MCN_BASES.get(base, base)
         self.model, self.save = _detector_graph(graph, ch, nc)
@@ -685,6 +688,15 @@ class ReproductionDetectionModel(DetectionModel):
         initialize_weights(self)
         if verbose:
             self.info()
+
+    def init_criterion(self):
+        criterion = super().init_criterion()
+        if self.yaml.get("uavdet_variant") in P2_HAAR_NWD_BASES:
+            old = criterion.assigner
+            criterion.assigner = TinyNWDAssigner(
+                topk=old.topk, num_classes=old.num_classes, alpha=old.alpha, beta=old.beta, eps=old.eps
+            )
+        return criterion
 
     def _configure_hhf_base(self, p5_operator, use_detail):
         if p5_operator == "bypass":

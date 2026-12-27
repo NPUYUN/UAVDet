@@ -164,6 +164,14 @@ V2 只对 Haar 低频使用 YOLO12 的 ABlock，三个细节子带原样送入�
 
 在新的实验目录运行 `python -u server/run_thesis_ablation.py --suite mcn-v2-p2-haar-dut`。与两份原 V2 一致，每组双卡训练 100 轮，输入 640，总 batch 32，seed 0。每个阶段先连续三次确认所需 GPU 空闲。训练完成后用验证集选出的 `best.pt` 单卡测试 DUT 全部 2,200 张，batch 1。将两个参照的独立测试指标放到 `references/<原模型名>.json`，即可在两组结束后查看 `server-logs/dut-<变体名>-test-map.csv`。按未舍入的 `0.1 × mAP50 + 0.9 × mAP50–95` 比较各自原版。
 
+## P2 Haar 的小目标正样本分配实验
+
+本分支运行 `repvit-pan-mcn-v2-p2-haar-nwd`，以 `repvit-pan-mcn-v2-p2-haar` 为参照。仅在训练目标分配中修改框相似度。用 [NWD 论文公式 7、8](https://arxiv.org/pdf/2110.13389#page=5) 衡量中心和宽高偏差。混合权重和阈值为本项目的实验设定。
+
+在模型输入的像素坐标下，以标注框面积的平方根为尺度。DUT 训练集按长边 640 等比缩放、增强前的尺度中位数约为 10.77 像素，NWD 的归一化常数取 11。尺度不超过 16 像素时，使用 75% 截断到非负的 CIoU 和 25% NWD。16 到 32 像素之间，NWD 权重线性减到零，32 像素及以上保留原分数。该分数参与候选排序、冲突消解和软标签归一化。框内候选限制、top-k、框回归损失、DFL、网络、NMS 和测试指标均保持原配置。没有落在框内的候选点时，这项改动无法补出正样本。
+
+在独立实验目录执行 `python -u server/run_thesis_ablation.py --suite mcn-v2-p2-haar-nwd-dut`。双卡从头训练 100 轮，seed 0，640，总 batch 32。验证集选出 `best.pt` 后单卡测试 2,200 张，batch 1。在 `references/<对应的 Haar 模型名>.json` 放入上轮测试指标，实验完成后可在 `server-logs/dut-<新模型名>-test-map.csv` 查看相对 Haar 的变化。参照模型、训练和测试配置记入 `server-logs/plan.json`。
+
 ## 启动检查
 
 `--check-only` 初始化与正式训练相同的训练器和优化器，读取一个真实批次，检查损失及梯度，再用临时检查点在两张真实测试图上走通评估和报告输出。检查在正式训练循环前退出，执行 0 次优化器更新，临时检查点与临时测试报告会自动清理。终端中的 `Startup check:` 会列出实际加载的样本数和输入尺寸。

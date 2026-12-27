@@ -4,10 +4,13 @@
   "batch": 1,
   "images": 2200,
   "parameters": 748839,
-  "metrics/mAP50(B)": 0.9189368499140277,
-  "metrics/mAP50-95(B)": 0.6086632238313833,
-  "fitness": 0.6396905864396478,
-  "model": "repvit-pan-mcn-v2-p2-haar",
-  "sha256": "b971e0179050a195428495ca2233bf2ff2e433b35efc4cf2d10cb173b94bdd10",
-  "source_manifest": "c1151358a20ceea38c933aab40f7310e2d3a3caad56a8ef568dc1a4ee72848fa"
+  "metrics/mAP50(B)": 0.9236037682443461,
+  "metrics/mAP50-95(B)": 0.6092217999373661,
+  "fitness": 0.6406599967680642,
+  "model": "repvit-pan-mcn-v2-p2-haar-nwd",
+  "sha256": "f070f6f6128dd225bd1c687872fd0e841c747de960be5f8dd8db087a966f07a2",
+  "source_manifest": "714fd4bcdb4b457c5800e8fbff95ff24fefa4a59e860a6a1594a7ce6a9f4d05d",
+  "assignment": "TinyNWDAssigner",
+  "seed": 0,
+  "epochs": 100
 }
