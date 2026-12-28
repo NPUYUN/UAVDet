@@ -13,7 +13,7 @@ from ultralytics.nn.modules.block import A2C2f, ABlock
 
 from server import run_thesis_ablation as runner
 from uavdet.mcn import A2_P4_BASES, A2_P4_LL_BASES, P2_HAAR_BASES, P4_REPLACEMENTS, RELAN_BASES, LowBandMLP, P4A2C2f
-from uavdet.models import CHECKPOINT_RECIPE, build_model
+from uavdet.models import CHECKPOINT_RECIPE, HHFNET_BOX_BASE, HHFNET_BOX_DETAIL, build_model
 
 
 class TestRELAN(unittest.TestCase):
@@ -161,6 +161,10 @@ class TestRELAN(unittest.TestCase):
         self.assertEqual(runner.P2_HAAR_DUT_JOBS, [("dut", k) for k in P2_HAAR_BASES])
         self._check_schedule("mcn-v2-p2-haar-dut", P2_HAAR_BASES, test_cards=1)
 
+    def test_box_detail_schedule(self):
+        self.assertEqual(runner.BOX_DETAIL_JOBS, [("dut", HHFNET_BOX_DETAIL)])
+        self._check_schedule("hhfnet-boxdetail-dut", {HHFNET_BOX_DETAIL: HHFNET_BOX_BASE}, test_cards=2)
+
     def _check_schedule(self, suite, models, test_cards=2):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -168,7 +172,7 @@ class TestRELAN(unittest.TestCase):
             (root / ".yolo-config/Arial.ttf").touch()
             (root / "references").mkdir()
             baseline = dict(split="test", imgsz=640, batch=1, **dict.fromkeys(runner.MAP_KEYS, 0.8))
-            for base in [*RELAN_BASES.values(), *RELAN_BASES, *A2_P4_BASES]:
+            for base in [*RELAN_BASES.values(), *RELAN_BASES, *A2_P4_BASES, *models.values()]:
                 (root / "references" / (base + ".json")).write_text(json.dumps(baseline))
 
             def simulate(cmd, **kwargs):

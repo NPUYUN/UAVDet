@@ -186,7 +186,31 @@ class HHFHead(Detect):
     legacy = True
 
 
-def add_hhfnet_layers(add, channels, nc):
+class HHFBoxDetailHead(HHFHead):
+    """Route the pre-feedback P2 detail to only the second box regressor."""
+
+    def __init__(self, nc, ch):
+        super().__init__(nc, ch)
+        with torch.random.fork_rng(devices=[]):
+            self.box_detail = nn.Conv2d(ch[1], ch[1], 1, bias=False)
+            nn.init.zeros_(self.box_detail.weight)
+
+    def forward(self, inputs):
+        # Layer 13 is an auxiliary input, not an extra prediction scale.
+        features, shallow = inputs[:self.nl], inputs[self.nl]
+        local = shallow - F.avg_pool2d(shallow, 3, stride=1, padding=1, count_include_pad=False)
+        detail = self.box_detail(local)
+        outputs = []
+        for i, feature in enumerate(features):
+            boxes = self.cv2[i](feature + detail if i == 1 else feature)
+            outputs.append(torch.cat((boxes, self.cv3[i](feature)), 1))
+        if self.training:
+            return outputs
+        decoded = self._inference(outputs)
+        return decoded if self.export else (decoded, outputs)
+
+
+def add_hhfnet_layers(add, channels, nc, *, box_detail=False):
     add(Conv(channels, 16, 3, 2))
     add(Conv(16, 32, 3, 2))
     add(C2f_yolo(32, 64))
@@ -208,7 +232,7 @@ def add_hhfnet_layers(add, channels, nc):
     add(Concat(), [-1, 6])
     add(C2f_yolo(32, 32), 13)
     add(C2f_yolo(192, 128), 18)
-    # Both the serialized Detect.f and the YAML refer to 19 twice.
-    head = HHFHead(nc, ch=(32, 32, 128))
+    head_type = HHFBoxDetailHead if box_detail else HHFHead
+    head = head_type(nc, ch=(32, 32, 128))
     head.stride = torch.tensor([4., 4., 16.])
-    add(head, [19, 19, 20])
+    add(head, [19, 19, 20, 13] if box_detail else [19, 19, 20])

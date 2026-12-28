@@ -93,6 +93,7 @@ RELAN_DUT_JOBS = [("dut", f"{base}-relan") for base in MCN_V2_MODELS]
 A2_P4_DUT_JOBS = [("dut", f"{base}-a2-p4") for base in MCN_V2_MODELS]
 A2_P4_LL_DUT_JOBS = [("dut", f"{base}-a2-p4-ll") for base in MCN_V2_MODELS]
 P2_HAAR_DUT_JOBS = [("dut", f"{base}-p2-haar") for base in MCN_V2_MODELS]
+BOX_DETAIL_JOBS = [("dut", "hhfnet-mcn-v2-p2-haar-boxdetail")]
 MCN_DUAL_SUITES = {
     "mcn-v2-relan-dut": RELAN_DUT_JOBS,
     "mcn-v2-a2-p4-dut": A2_P4_DUT_JOBS,
@@ -101,6 +102,9 @@ MCN_DUAL_SUITES = {
 }
 MCN_DUAL_BASES = {model: base for jobs in MCN_DUAL_SUITES.values()
                   for (_, model), base in zip(jobs, MCN_V2_MODELS)}
+# This experiment has one Haar parent, outside the paired V2 comparison.
+MCN_DUAL_SUITES["hhfnet-boxdetail-dut"] = BOX_DETAIL_JOBS
+MCN_DUAL_BASES["hhfnet-mcn-v2-p2-haar-boxdetail"] = "hhfnet-mcn-v2-p2-haar"
 MAP_KEYS = ("metrics/mAP50(B)", "metrics/mAP50-95(B)")
 
 
@@ -422,6 +426,8 @@ def main():
         plan.update(pretrained=False, imgsz=640, optimizer="auto", amp=False, augment="checkpoint")
     if suite == "repvit-pan-dut":
         plan.update(max_concurrent_jobs=1, reference="repvit-pan")
+    if suite == "hhfnet-boxdetail-dut":
+        plan.update(assigner="TaskAlignedAssigner", references=[MCN_DUAL_BASES[m] for _, m in schedule])
     if queued:
         plan.update(gpu_selection="idle at each phase", priority_plan=str(args.priority_plan.resolve()) if args.priority_plan else None,
                     train_gpus_per_job=train_cards, test_gpus_per_job=test_cards, consecutive_idle_checks=idle_checks)

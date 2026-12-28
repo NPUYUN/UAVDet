@@ -164,6 +164,20 @@ V2 只对 Haar 低频使用 YOLO12 的 ABlock，三个细节子带原样送入�
 
 在新的实验目录运行 `python -u server/run_thesis_ablation.py --suite mcn-v2-p2-haar-dut`。与两份原 V2 一致，每组双卡训练 100 轮，输入 640，总 batch 32，seed 0。每个阶段先连续三次确认所需 GPU 空闲。训练完成后用验证集选出的 `best.pt` 单卡测试 DUT 全部 2,200 张，batch 1。将两个参照的独立测试指标放到 `references/<原模型名>.json`，即可在两组结束后查看 `server-logs/dut-<变体名>-test-map.csv`。按未舍入的 `0.1 × mAP50 + 0.9 × mAP50–95` 比较各自原版。
 
+## HHFNet 第二路 P2 框回归细节增强
+
+`hhfnet-mcn-v2-p2-haar-boxdetail` 以 `hhfnet-mcn-v2-p2-haar`（提交 `84686e1`）为参照。将第 13 层 P2 特征减去自身的 3×3 局部均值，经 1×1 卷积投影后加到第二路 P2 框回归的输入。两路 P2 分类仍直接读取第 19 层。第一路 P2 框回归和 P4 保持原样，沿用 TaskAlignedAssigner。第 13 层仅提供额外输入，检测头仍输出三个分支，步长依次为 4、4、16。新增卷积从零初始化。
+
+在准备好 DUT 数据的独立实验目录中运行下列命令，只会启动本组实验。
+
+```bash
+python -u server/run_thesis_ablation.py --suite hhfnet-boxdetail-dut
+```
+
+训练和测试在各阶段分别等待两张空闲 GPU。训练 100 轮，输入 640，总 batch 32，seed 0。使用验证集选出的 `best.pt`，每卡测试 1,100 张图像，单卡 batch 1。按原始顺序合并两张卡的预测，在完整的 2,200 张测试图上统一计算 mAP。
+
+如需自动生成对照表，运行前将参照提交的 `weights/metrics.json` 放入 `references/hhfnet-mcn-v2-p2-haar.json`，结束后查看 `server-logs/dut-hhfnet-mcn-v2-p2-haar-boxdetail-test-map.csv`。
+
 ## 启动检查
 
 `--check-only` 初始化与正式训练相同的训练器和优化器，读取一个真实批次，检查损失及梯度，再用临时检查点在两张真实测试图上走通评估和报告输出。检查在正式训练循环前退出，执行 0 次优化器更新，临时检查点与临时测试报告会自动清理。终端中的 `Startup check:` 会列出实际加载的样本数和输入尺寸。

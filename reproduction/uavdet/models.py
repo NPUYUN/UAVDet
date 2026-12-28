@@ -24,7 +24,9 @@ from .mcn import (
 
 FINAL_VARIANTS = ("repvit-final", "hhfnet-final")
 V2_VARIANTS = {**RELAN_BASES, **P4_REPLACEMENTS, **P2_HAAR_BASES}
-CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES) + tuple(V2_VARIANTS)
+HHFNET_BOX_DETAIL = "hhfnet-mcn-v2-p2-haar-boxdetail"
+HHFNET_BOX_BASE = "hhfnet-mcn-v2-p2-haar"
+CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES) + tuple(V2_VARIANTS) + (HHFNET_BOX_DETAIL,)
 
 THESIS_REP_STAGES = (
     "repvit-thesis-backbone",
@@ -421,7 +423,7 @@ def _thesis_repvit_backbone(channels):
     return layers, taps, [widths[index] for index in taps]
 
 
-def _detector_graph(variant, channels, nc):
+def _detector_graph(variant, channels, nc, *, box_detail=False):
     """Build the channels and routes shared by the reconstructed PAN models."""
     final_rep = variant == "repvit-final"
     if final_rep or variant == "repvit-pan":
@@ -470,7 +472,7 @@ def _detector_graph(variant, channels, nc):
         return layer.i
 
     if variant == "hhfnet-final":
-        add_hhfnet_layers(add, channels, nc)
+        add_hhfnet_layers(add, channels, nc, box_detail=box_detail)
         return nn.Sequential(*layers), sorted(saved)
 
     def down(cin, cout):
@@ -639,9 +641,12 @@ class ReproductionDetectionModel(DetectionModel):
         BaseModel.__init__(self)
         self.yaml = {"uavdet_variant": variant, "nc": nc, "ch": ch}
         self.task = "detect"
+        box_detail = variant == HHFNET_BOX_DETAIL
+        if box_detail:
+            variant = HHFNET_BOX_BASE
         base = V2_VARIANTS.get(variant, variant)
         graph = "repvit-compact-conv" if variant == "compact-c3k2" else MCN_BASES.get(base, base)
-        self.model, self.save = _detector_graph(graph, ch, nc)
+        self.model, self.save = _detector_graph(graph, ch, nc, box_detail=box_detail)
         if base in MCN_BASES:
             # Keep the seed-matched base graph, including its original Detect routes.
             # These four fusions have the same indices but different input widths.
