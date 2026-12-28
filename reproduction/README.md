@@ -166,11 +166,19 @@ V2 只对 Haar 低频使用 YOLO12 的 ABlock，三个细节子带原样送入�
 
 ## P2 Haar 的小目标正样本分配实验
 
-本分支运行 `repvit-pan-mcn-v2-p2-haar-nwd`，以 `repvit-pan-mcn-v2-p2-haar` 为参照。仅在训练目标分配中修改框相似度。用 [NWD 论文公式 7、8](https://arxiv.org/pdf/2110.13389#page=5) 衡量中心和宽高偏差。混合权重和阈值为本项目的实验设定。
+上一轮实验使用 `repvit-pan-mcn-v2-p2-haar-nwd`，以 `repvit-pan-mcn-v2-p2-haar` 为参照。仅在训练目标分配中修改框相似度。用 [NWD 论文公式 7、8](https://arxiv.org/pdf/2110.13389#page=5) 衡量中心和宽高偏差。混合权重和阈值为本项目的实验设定。
 
 在模型输入的像素坐标下，以标注框面积的平方根为尺度。DUT 训练集按长边 640 等比缩放、增强前的尺度中位数约为 10.77 像素，NWD 的归一化常数取 11。尺度不超过 16 像素时，使用 75% 截断到非负的 CIoU 和 25% NWD。16 到 32 像素之间，NWD 权重线性减到零，32 像素及以上保留原分数。该分数参与候选排序、冲突消解和软标签归一化。框内候选限制、top-k、框回归损失、DFL、网络、NMS 和测试指标均保持原配置。没有落在框内的候选点时，这项改动无法补出正样本。
 
 在独立实验目录执行 `python -u server/run_thesis_ablation.py --suite mcn-v2-p2-haar-nwd-dut`。双卡从头训练 100 轮，seed 0，640，总 batch 32。验证集选出 `best.pt` 后单卡测试 2,200 张，batch 1。在 `references/<对应的 Haar 模型名>.json` 放入上轮测试指标，实验完成后可在 `server-logs/dut-<新模型名>-test-map.csv` 查看相对 Haar 的变化。参照模型、训练和测试配置记入 `server-logs/plan.json`。
+
+## RepViT 的 P1 → P2 并联下采样
+
+`repvit-pan-mcn-v2-p2-haar-nwd-patch` 以 `repvit-pan-mcn-v2-p2-haar-nwd`（提交 `af19788`）为参照。第 1 层在原有下采样旁并联 2×2、步长为 2 的卷积，将 16 通道的 P1 特征投影到 32 通道，在通道混合前相加。新增的 2,048 个权重以零初始化，总计 750,887 个参数。保留 Haar 上采样、TinyNWDAssigner 和 P2、P3、P4 检测头。
+
+在准备好 DUT 数据的独立实验目录中运行 `python -u server/run_thesis_ablation.py --suite repvit-patch-dut`。该命令只启动本分支的这一组实验，等待两张空闲 GPU 后从头训练 100 轮，输入 640，总 batch 32，seed 0。训练结束后，单卡用验证集选出的 `best.pt` 测试 DUT 全部 2,200 张图，batch 1。
+
+如需自动生成对照表，先将参照提交中的 `weights/metrics.json` 复制为 `references/repvit-pan-mcn-v2-p2-haar-nwd.json`。完成后查看 `server-logs/dut-repvit-pan-mcn-v2-p2-haar-nwd-patch-test-map.csv`。
 
 ## 启动检查
 

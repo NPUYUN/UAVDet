@@ -16,7 +16,7 @@ from uavdet.mcn import (
     A2_P4_BASES, A2_P4_LL_BASES, P2_HAAR_BASES, P2_HAAR_NWD_BASES,
     P4_REPLACEMENTS, RELAN_BASES, LowBandMLP, P4A2C2f,
 )
-from uavdet.models import CHECKPOINT_RECIPE, build_model
+from uavdet.models import CHECKPOINT_RECIPE, REPVIT_PATCH, REPVIT_PATCH_BASE, build_model
 
 
 class TestRELAN(unittest.TestCase):
@@ -168,6 +168,10 @@ class TestRELAN(unittest.TestCase):
         self.assertEqual(runner.P2_HAAR_NWD_DUT_JOBS, [("dut", k) for k in P2_HAAR_NWD_BASES])
         self._check_schedule("mcn-v2-p2-haar-nwd-dut", P2_HAAR_NWD_BASES, test_cards=1)
 
+    def test_repvit_patch_schedule(self):
+        self.assertEqual(runner.REPVIT_PATCH_JOBS, [("dut", REPVIT_PATCH)])
+        self._check_schedule("repvit-patch-dut", {REPVIT_PATCH: REPVIT_PATCH_BASE}, test_cards=1)
+
     def _check_schedule(self, suite, models, test_cards=2):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -175,7 +179,7 @@ class TestRELAN(unittest.TestCase):
             (root / ".yolo-config/Arial.ttf").touch()
             (root / "references").mkdir()
             baseline = dict(split="test", imgsz=640, batch=1, **dict.fromkeys(runner.MAP_KEYS, 0.8))
-            for base in [*RELAN_BASES.values(), *RELAN_BASES, *A2_P4_BASES, *P2_HAAR_BASES]:
+            for base in [*RELAN_BASES.values(), *RELAN_BASES, *A2_P4_BASES, *P2_HAAR_BASES, *models.values()]:
                 (root / "references" / (base + ".json")).write_text(json.dumps(baseline))
 
             def simulate(cmd, **kwargs):

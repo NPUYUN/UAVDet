@@ -25,7 +25,9 @@ from .mcn import (
 
 FINAL_VARIANTS = ("repvit-final", "hhfnet-final")
 V2_VARIANTS = {**RELAN_BASES, **P4_REPLACEMENTS, **P2_HAAR_BASES}
-CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES) + tuple(V2_VARIANTS) + tuple(P2_HAAR_NWD_BASES)
+REPVIT_PATCH = "repvit-pan-mcn-v2-p2-haar-nwd-patch"
+REPVIT_PATCH_BASE = "repvit-pan-mcn-v2-p2-haar-nwd"
+CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES) + tuple(V2_VARIANTS) + tuple(P2_HAAR_NWD_BASES) + (REPVIT_PATCH,)
 
 THESIS_REP_STAGES = (
     "repvit-thesis-backbone",
@@ -225,6 +227,27 @@ class RepViTBlock(nn.Module):
             # Older whole-model .pt files stored only the residual branch.
             return x + self.channel_mixer(x)
         return self.channel_mixer(x)
+
+
+class PatchRepViTDownsample(nn.Module):
+    """Mix all four spatial positions across channels in parallel with the P1 to P2 token mixer."""
+
+    def __init__(self, block):
+        super().__init__()
+        if not isinstance(block, RepViTBlock) or block.identity:
+            raise ValueError("Expected a stride-two RepViTBlock")
+        self.token_mixer = block.token_mixer
+        self.channel_mixer = block.channel_mixer
+        cin = self.token_mixer[0].conv.in_channels
+        cout = self.token_mixer[-1].conv.out_channels
+        self.patch = nn.Conv2d(cin, cout, 2, stride=2, bias=False)
+        nn.init.zeros_(self.patch.weight)
+
+    def forward(self, x):
+        # Match the stride-two 3x3 path's ceil division on odd spatial sizes.
+        h, w = x.shape[-2:]
+        padded = F.pad(x, (0, w % 2, 0, h % 2)) if w % 2 or h % 2 else x
+        return self.channel_mixer(self.token_mixer(x) + self.patch(padded))
 
 
 class _LegacyRepViTBlock(RepViTBlock):
@@ -640,7 +663,9 @@ class ReproductionDetectionModel(DetectionModel):
         BaseModel.__init__(self)
         self.yaml = {"uavdet_variant": variant, "nc": nc, "ch": ch}
         self.task = "detect"
-        # The NWD run uses the exact Haar graph. Retain its own name for training and resume.
+        use_patch = variant == REPVIT_PATCH
+        if use_patch:
+            variant = REPVIT_PATCH_BASE
         variant = P2_HAAR_NWD_BASES.get(variant, variant)
         base = V2_VARIANTS.get(variant, variant)
         graph = "repvit-compact-conv" if variant == "compact-c3k2" else MCN_BASES.get(base, base)
@@ -665,6 +690,9 @@ class ReproductionDetectionModel(DetectionModel):
                 raise ValueError("Expected P3 to P2 nearest upsampling at layer 11")
             with torch.random.fork_rng(devices=[]):
                 self._replace_stage(11, HaarDetailUpsample(64))
+            if use_patch:
+                with torch.random.fork_rng(devices=[]):
+                    self._replace_stage(1, PatchRepViTDownsample(self.model[1]))
         elif variant in P4_REPLACEMENTS:
             # Replace the stride-one RepViTBlock / RFA. Preserve HHFNet's layer 18 tap.
             with torch.random.fork_rng(devices=[]):
@@ -691,7 +719,8 @@ class ReproductionDetectionModel(DetectionModel):
 
     def init_criterion(self):
         criterion = super().init_criterion()
-        if self.yaml.get("uavdet_variant") in P2_HAAR_NWD_BASES:
+        variant = self.yaml.get("uavdet_variant")
+        if variant == REPVIT_PATCH or variant in P2_HAAR_NWD_BASES:
             old = criterion.assigner
             criterion.assigner = TinyNWDAssigner(
                 topk=old.topk, num_classes=old.num_classes, alpha=old.alpha, beta=old.beta, eps=old.eps

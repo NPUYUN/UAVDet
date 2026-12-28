@@ -94,17 +94,21 @@ A2_P4_DUT_JOBS = [("dut", f"{base}-a2-p4") for base in MCN_V2_MODELS]
 A2_P4_LL_DUT_JOBS = [("dut", f"{base}-a2-p4-ll") for base in MCN_V2_MODELS]
 P2_HAAR_DUT_JOBS = [("dut", f"{base}-p2-haar") for base in MCN_V2_MODELS]
 P2_HAAR_NWD_DUT_JOBS = [("dut", "repvit-pan-mcn-v2-p2-haar-nwd")]
+REPVIT_PATCH_JOBS = [("dut", "repvit-pan-mcn-v2-p2-haar-nwd-patch")]
 MCN_DUAL_SUITES = {
     "mcn-v2-relan-dut": RELAN_DUT_JOBS,
     "mcn-v2-a2-p4-dut": A2_P4_DUT_JOBS,
     "mcn-v2-a2-p4-ll-dut": A2_P4_LL_DUT_JOBS,
     "mcn-v2-p2-haar-dut": P2_HAAR_DUT_JOBS,
+    "repvit-patch-dut": REPVIT_PATCH_JOBS,
     "mcn-v2-p2-haar-nwd-dut": P2_HAAR_NWD_DUT_JOBS,
 }
-MCN_DUAL_BASES = {model: model.removesuffix("-nwd") if model.endswith("-nwd") else base
-                  for jobs in MCN_DUAL_SUITES.values()
+MCN_DUAL_BASES = {model: base
+                  for jobs in (RELAN_DUT_JOBS, A2_P4_DUT_JOBS, A2_P4_LL_DUT_JOBS, P2_HAAR_DUT_JOBS)
                   for (_, model), base in zip(jobs, MCN_V2_MODELS)}
-SINGLE_TEST_JOBS = set(P2_HAAR_DUT_JOBS + P2_HAAR_NWD_DUT_JOBS)
+MCN_DUAL_BASES.update({m: m.removesuffix("-nwd") for _, m in P2_HAAR_NWD_DUT_JOBS})
+MCN_DUAL_BASES["repvit-pan-mcn-v2-p2-haar-nwd-patch"] = "repvit-pan-mcn-v2-p2-haar-nwd"
+SINGLE_TEST_JOBS = set(P2_HAAR_DUT_JOBS + P2_HAAR_NWD_DUT_JOBS + REPVIT_PATCH_JOBS)
 MAP_KEYS = ("metrics/mAP50(B)", "metrics/mAP50-95(B)")
 
 
@@ -426,7 +430,7 @@ def main():
         plan.update(pretrained=False, imgsz=640, optimizer="auto", amp=False, augment="checkpoint")
     if suite == "repvit-pan-dut":
         plan.update(max_concurrent_jobs=1, reference="repvit-pan")
-    if suite == "mcn-v2-p2-haar-nwd-dut":
+    if suite in ("mcn-v2-p2-haar-nwd-dut", "repvit-patch-dut"):
         plan.update(assigner="TinyNWDAssigner", nwd_scale_px=11, nwd_max_weight=0.25,
                     fade_range_px=[16, 32], references=[MCN_DUAL_BASES[m] for _, m in schedule])
     if queued:
