@@ -363,3 +363,11 @@ python -m uavdet.demo --source 'D:/datasets/sample.jpg' --weights @weights --met
 ## 复现范围
 
 精简稿省略了完整层级配置和部分图公式。两个改进模型据文中模块与结构描述重建，通道数、层深和模块细节以 `uavdet/models.py` 为准。系统部分覆盖离线图像、录像、融合评估及结果归档。原图形界面、实时任务调度和仿真场景还需要原项目的工程资料。本次验证启动流程，正式精度、速度和模型大小以之后使用训练权重的评估为准。
+
+## HHFNet BoxDetail Size
+
+`hhfnet-mcn-v2-p2-haar-boxdetail-size`
+
+保留 BoxDetail 推理结构。在两路 P2 上对短边小于 12 像素的正样本增加归一化宽高 Smooth L1 损失，权重 0.2。mAP50 提高 0.3480 个百分点，mAP50–95 下降 0.0125 个百分点。单种子 Fitness 略升，尚未复验。
+
+准备好 DUT 后，在 reproduction 下运行 `python -u server/run_thesis_ablation.py --suite hhfnet-size-dut`。

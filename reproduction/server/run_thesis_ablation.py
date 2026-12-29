@@ -104,6 +104,8 @@ MCN_DUAL_BASES = {model: base for jobs in MCN_DUAL_SUITES.values()
                   for (_, model), base in zip(jobs, MCN_V2_MODELS)}
 # This experiment has one Haar parent, outside the paired V2 comparison.
 MCN_DUAL_SUITES["hhfnet-boxdetail-dut"] = BOX_DETAIL_JOBS
+MCN_DUAL_SUITES["hhfnet-size-dut"] = [("dut", "hhfnet-mcn-v2-p2-haar-boxdetail-size")]
+MCN_DUAL_BASES["hhfnet-mcn-v2-p2-haar-boxdetail-size"] = "hhfnet-mcn-v2-p2-haar-boxdetail"
 MCN_DUAL_BASES["hhfnet-mcn-v2-p2-haar-boxdetail"] = "hhfnet-mcn-v2-p2-haar"
 MAP_KEYS = ("metrics/mAP50(B)", "metrics/mAP50-95(B)")
 

@@ -1,23 +1,24 @@
 # UAVDet
 
-## hhfnet-mcn-v2-p2-haar-boxdetail
+## HHFNet BoxDetail Size
 
-[下载本分支最佳权重](weights/best.pt) · [DUT 测试指标和 SHA-256](weights/metrics.json) · [训练说明](reproduction/README.md)
+[权重](weights/best.pt) · [测试指标](weights/metrics.json) · [训练说明](reproduction/README.md)
 
-BoxDetail 将浅层细节补入第二路 P2 的框回归分支。相比原 Haar 版，增加 1,024 个参数，mAP50 提高 0.200 个百分点，mAP50–95 提高 0.062 个百分点。
+保留 BoxDetail 推理结构。在两路 P2 上对短边小于 12 像素的正样本增加归一化宽高 Smooth L1 损失，权重 0.2。mAP50 提高 0.3480 个百分点，mAP50–95 下降 0.0125 个百分点。单种子 Fitness 略升，尚未复验。
 
 | DUT 测试集 | 参数量 | mAP50 | mAP50–95 | Fitness |
 | --- | ---: | ---: | ---: | ---: |
 | Haar | 1,457,631 | 93.9978% | 64.9645% | 0.678678 |
 | Haar + BoxDetail | 1,458,655 | 94.1981% | 65.0270% | 0.679441 |
+| **BoxDetail + Size** | 1,458,655 | **94.5461%** | 65.0145% | **0.679677** |
 
-双卡从头训练 100 轮，输入 640，总 batch 32，seed 0。用验证集选出的 `best.pt` 测试 2,200 张图像。参照版单卡测试，本轮双卡测试，均为单卡 batch 1。Fitness 按 `0.1 × mAP50 + 0.9 × mAP50–95` 计算。每个版本仅测一个种子。
+双卡从头训练 100 轮，输入 640，总 batch 32，seed 0。用验证集选出的 `best.pt` 测试 2,200 张图像。BoxDetail 和 Size 均双卡测试，均为单卡 batch 1。Fitness 按 `0.1 × mAP50 + 0.9 × mAP50–95` 计算。每个版本仅测一个种子。
 
 准备好 DUT 数据和依赖后，在仓库根目录执行以下双卡测试命令。若只使用一张卡，可改为 `--device 0`。
 
 ```bash
 cd reproduction
-python -m uavdet.experiment eval --dataset dut --split test --weights ../weights/best.pt --device 0,1 --batch 1 --name hhfnet-mcn-v2-p2-haar-boxdetail-test
+python -m uavdet.experiment eval --dataset dut --split test --weights ../weights/best.pt --device 0,1 --batch 1 --name hhfnet-mcn-v2-p2-haar-boxdetail-size-test
 ```
 
 面向低空复杂场景的无人机目标检测研究项目，围绕“轻量化 + 高精度 + 实时性”开展算法、数据与系统一体化设计。

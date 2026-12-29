@@ -16,6 +16,7 @@ from ultralytics.utils import yaml_load
 from ultralytics.utils.ops import make_divisible
 from ultralytics.utils.torch_utils import initialize_weights
 
+from .p2_size import P2SizeLoss
 from .final_blocks import RCSAB, ResidualConverse2D, add_hhfnet_layers
 from .mcn import (
     A2_P4_BASES, MCN_BASES, MCN_DIRECT_DETAILS, P2_HAAR_BASES, P4_REPLACEMENTS, RELAN_BASES,
@@ -25,8 +26,9 @@ from .mcn import (
 FINAL_VARIANTS = ("repvit-final", "hhfnet-final")
 V2_VARIANTS = {**RELAN_BASES, **P4_REPLACEMENTS, **P2_HAAR_BASES}
 HHFNET_BOX_DETAIL = "hhfnet-mcn-v2-p2-haar-boxdetail"
+HHFNET_P2_SIZE = HHFNET_BOX_DETAIL + "-size"
 HHFNET_BOX_BASE = "hhfnet-mcn-v2-p2-haar"
-CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES) + tuple(V2_VARIANTS) + (HHFNET_BOX_DETAIL,)
+CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES) + tuple(V2_VARIANTS) + (HHFNET_BOX_DETAIL, HHFNET_P2_SIZE)
 
 THESIS_REP_STAGES = (
     "repvit-thesis-backbone",
@@ -641,7 +643,7 @@ class ReproductionDetectionModel(DetectionModel):
         BaseModel.__init__(self)
         self.yaml = {"uavdet_variant": variant, "nc": nc, "ch": ch}
         self.task = "detect"
-        box_detail = variant == HHFNET_BOX_DETAIL
+        box_detail = variant in (HHFNET_BOX_DETAIL, HHFNET_P2_SIZE)
         if box_detail:
             variant = HHFNET_BOX_BASE
         base = V2_VARIANTS.get(variant, variant)
@@ -690,6 +692,11 @@ class ReproductionDetectionModel(DetectionModel):
         initialize_weights(self)
         if verbose:
             self.info()
+
+    def init_criterion(self):
+        if self.yaml.get("uavdet_variant") == HHFNET_P2_SIZE:
+            return P2SizeLoss(self)
+        return super().init_criterion()
 
     def _configure_hhf_base(self, p5_operator, use_detail):
         if p5_operator == "bypass":
