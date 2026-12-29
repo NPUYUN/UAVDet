@@ -16,7 +16,10 @@ from uavdet.mcn import (
     A2_P4_BASES, A2_P4_LL_BASES, P2_HAAR_BASES, P2_HAAR_NWD_BASES,
     P4_REPLACEMENTS, RELAN_BASES, LowBandMLP, P4A2C2f,
 )
-from uavdet.models import CHECKPOINT_RECIPE, REPVIT_PATCH, REPVIT_PATCH_BASE, build_model
+from uavdet.models import (
+    CHECKPOINT_RECIPE, REPVIT_GUIDED_CLS, REPVIT_P2_GUIDED, REPVIT_PATCH, REPVIT_PATCH_BASE,
+    build_model,
+)
 
 
 class TestRELAN(unittest.TestCase):
@@ -171,6 +174,17 @@ class TestRELAN(unittest.TestCase):
     def test_repvit_patch_schedule(self):
         self.assertEqual(runner.REPVIT_PATCH_JOBS, [("dut", REPVIT_PATCH)])
         self._check_schedule("repvit-patch-dut", {REPVIT_PATCH: REPVIT_PATCH_BASE}, test_cards=1)
+
+    def test_repvit_p2_guided_schedule(self):
+        self.assertEqual(runner.REPVIT_P2_GUIDED_JOBS, [("dut", REPVIT_P2_GUIDED)])
+        self._check_schedule("repvit-guided-dut", {REPVIT_P2_GUIDED: REPVIT_PATCH}, test_cards=2)
+
+    def test_score_schedule(self):
+        controls = {REPVIT_GUIDED_CLS: REPVIT_P2_GUIDED}
+        self.assertEqual(runner.SCORE_CONTROLS, controls)
+        self.assertEqual(runner.SCORE_DUT_JOBS, [("dut", k) for k in controls])
+        self.assertTrue(runner.SINGLE_TEST_JOBS.isdisjoint(runner.SCORE_DUT_JOBS))
+        self._check_schedule("repvit-guided-cls-dut", controls, test_cards=2)
 
     def _check_schedule(self, suite, models, test_cards=2):
         with tempfile.TemporaryDirectory() as tmp:

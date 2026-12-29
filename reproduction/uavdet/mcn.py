@@ -171,3 +171,23 @@ class DynamicConcat(nn.Module):
         pooled = torch.cat((a.mean(1, keepdim=True), b.mean(1, keepdim=True)), dim=1)
         delta = 0.5 * self.gate(pooled).tanh()
         return torch.cat((a * (1 + delta), b * (1 - delta)), dim=1)
+
+
+class P2GuidedConcat(DynamicConcat):
+    """Correct the four Haar subpixels using the aligned backbone P2 residual."""
+
+    def __init__(self, lateral_channels=32, top_channels=64):
+        super().__init__()
+        with torch.random.fork_rng(devices=[]):
+            self.inject = nn.Conv2d(lateral_channels, top_channels, 1, bias=False)
+            nn.init.zeros_(self.inject.weight)
+
+    def correction(self, lateral):
+        # Subtract each 2x2 mean. The bias-free projection preserves zero cell means.
+        pooled = F.avg_pool2d(lateral, 2, stride=2, ceil_mode=True)
+        mean = F.interpolate(pooled, scale_factor=2, mode="nearest")
+        return self.inject(lateral - mean[..., :lateral.shape[-2], :lateral.shape[-1]])
+
+    def forward(self, inputs):
+        top, lateral = inputs
+        return super().forward((top + self.correction(lateral), lateral))

@@ -1,24 +1,24 @@
 # UAVDet
 
-## repvit-pan-mcn-v2-p2-haar-nwd-patch
+## RepViT Guided-Cls
 
-[下载本分支最佳权重](weights/best.pt) · [DUT 测试指标和 SHA-256](weights/metrics.json) · [训练说明](reproduction/README.md)
+[本版权重](weights/best.pt) · [测试指标与 SHA-256](weights/metrics.json) · [训练说明](reproduction/README.md#运行方式)
 
-RepViT 在 P1 到 P2 的下采样处增加并联卷积。相对 Haar + NWD，mAP50 提高 0.157 个百分点，mAP50–95 提高 0.881 个百分点，参数增加 2,048 个。
+在 Guided 的基础上，把骨干第 2 层的 P2 特征经 1×1 卷积送入 P2 分类塔。新增 1,024 个参数，框回归和其他尺度的输入保持不变。与 Guided 相比，DUT 测试集 mAP50 提高 0.5264 个百分点，mAP50–95 提高 0.0997 个百分点。
 
-| DUT 测试集 | mAP50 | mAP50–95 | Fitness |
-| --- | ---: | ---: | ---: |
-| Haar | 91.8937% | 60.8663% | 0.639691 |
-| Haar + NWD | 92.3604% | 60.9222% | 0.640660 |
-| **Haar + NWD + Patch** | **92.5173%** | **61.8029%** | **0.648743** |
+| DUT 测试集 | 参数量 | mAP50 | mAP50–95 | Fitness |
+| --- | ---: | ---: | ---: | ---: |
+| Patch | 750,887 | 92.5173% | 61.8029% | 0.648743 |
+| Guided | 752,935 | 92.3984% | 61.9070% | 0.649561 |
+| **Guided-Cls** | 753,959 | 92.9249% | 62.0067% | 0.650985 |
 
-双卡从头训练 100 轮，输入 640，总 batch 32，seed 0。验证集选出 `best.pt` 后单卡测试 2,200 张图像。Fitness 按 0.1 × mAP50 + 0.9 × mAP50–95 计算。每个版本仅测一个种子。
+本版使用两张 RTX 3090 从头训练 100 轮，输入尺寸 640，总 batch 32，seed 0。验证集选出 `best.pt` 后，双卡各处理 1,100 张测试图，合并后计算全部 2,200 张的指标。Fitness 按 `0.1 × mAP50 + 0.9 × mAP50–95` 计算。这里只报告单个随机种子的结果。
 
-准备好 DUT 数据和依赖后，在仓库根目录执行以下命令。
+准备好 DUT 数据和依赖后，在仓库根目录执行以下命令。单卡测试可改为 `--device 0`。
 
 ```bash
 cd reproduction
-python -m uavdet.experiment eval --dataset dut --split test --weights ../weights/best.pt --device 0 --batch 1 --name repvit-pan-mcn-v2-p2-haar-nwd-patch-test
+python -m uavdet.experiment eval --dataset dut --split test --weights ../weights/best.pt --device 0,1 --batch 1 --name repvit-pan-mcn-v2-p2-haar-nwd-patch-guided-cls-test
 ```
 
 面向低空复杂场景的无人机目标检测研究项目，围绕“轻量化 + 高精度 + 实时性”开展算法、数据与系统一体化设计。

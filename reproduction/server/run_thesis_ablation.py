@@ -109,6 +109,15 @@ MCN_DUAL_BASES = {model: base
 MCN_DUAL_BASES.update({m: m.removesuffix("-nwd") for _, m in P2_HAAR_NWD_DUT_JOBS})
 MCN_DUAL_BASES["repvit-pan-mcn-v2-p2-haar-nwd-patch"] = "repvit-pan-mcn-v2-p2-haar-nwd"
 SINGLE_TEST_JOBS = set(P2_HAAR_DUT_JOBS + P2_HAAR_NWD_DUT_JOBS + REPVIT_PATCH_JOBS)
+REPVIT_P2_GUIDED_JOBS = [("dut", "repvit-pan-mcn-v2-p2-haar-nwd-patch-guided")]
+MCN_DUAL_SUITES["repvit-guided-dut"] = REPVIT_P2_GUIDED_JOBS
+MCN_DUAL_BASES["repvit-pan-mcn-v2-p2-haar-nwd-patch-guided"] = "repvit-pan-mcn-v2-p2-haar-nwd-patch"
+SCORE_CONTROLS = {
+    "repvit-pan-mcn-v2-p2-haar-nwd-patch-guided-cls": "repvit-pan-mcn-v2-p2-haar-nwd-patch-guided",
+}
+SCORE_DUT_JOBS = [("dut", name) for name in SCORE_CONTROLS]
+MCN_DUAL_SUITES["repvit-guided-cls-dut"] = SCORE_DUT_JOBS
+MCN_DUAL_BASES.update(SCORE_CONTROLS)
 MAP_KEYS = ("metrics/mAP50(B)", "metrics/mAP50-95(B)")
 
 
@@ -430,9 +439,13 @@ def main():
         plan.update(pretrained=False, imgsz=640, optimizer="auto", amp=False, augment="checkpoint")
     if suite == "repvit-pan-dut":
         plan.update(max_concurrent_jobs=1, reference="repvit-pan")
-    if suite in ("mcn-v2-p2-haar-nwd-dut", "repvit-patch-dut"):
+    if suite in ("mcn-v2-p2-haar-nwd-dut", "repvit-patch-dut", "repvit-guided-dut"):
         plan.update(assigner="TinyNWDAssigner", nwd_scale_px=11, nwd_max_weight=0.25,
                     fade_range_px=[16, 32], references=[MCN_DUAL_BASES[m] for _, m in schedule])
+    if suite == "repvit-guided-cls-dut":
+        plan.update(references=SCORE_CONTROLS, assigners={
+            "repvit-pan-mcn-v2-p2-haar-nwd-patch-guided-cls": "TinyNWDAssigner",
+        })
     if queued:
         plan.update(gpu_selection="idle at each phase", priority_plan=str(args.priority_plan.resolve()) if args.priority_plan else None,
                     train_gpus_per_job=train_cards, test_gpus_per_job=test_cards, consecutive_idle_checks=idle_checks)

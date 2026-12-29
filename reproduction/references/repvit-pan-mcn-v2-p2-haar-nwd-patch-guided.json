@@ -1,0 +1,11 @@
+{
+  "model": "repvit-pan-mcn-v2-p2-haar-nwd-patch-guided",
+  "split": "test",
+  "imgsz": 640,
+  "batch": 1,
+  "images": 2200,
+  "parameters": 752935,
+  "metrics/mAP50(B)": 0.9239842222786957,
+  "metrics/mAP50-95(B)": 0.6190698344679346,
+  "fitness": 0.6495612732490107
+}

@@ -20,14 +20,16 @@ from .assignment import TinyNWDAssigner
 from .final_blocks import RCSAB, ResidualConverse2D, add_hhfnet_layers
 from .mcn import (
     A2_P4_BASES, MCN_BASES, MCN_DIRECT_DETAILS, P2_HAAR_BASES, P2_HAAR_NWD_BASES, P4_REPLACEMENTS, RELAN_BASES,
-    C3SFCE, DynamicConcat, HaarDetailUpsample, MPBFC2f, P4A2C2f, P4RELAN,
+    C3SFCE, DynamicConcat, HaarDetailUpsample, MPBFC2f, P2GuidedConcat, P4A2C2f, P4RELAN,
 )
 
 FINAL_VARIANTS = ("repvit-final", "hhfnet-final")
 V2_VARIANTS = {**RELAN_BASES, **P4_REPLACEMENTS, **P2_HAAR_BASES}
 REPVIT_PATCH = "repvit-pan-mcn-v2-p2-haar-nwd-patch"
 REPVIT_PATCH_BASE = "repvit-pan-mcn-v2-p2-haar-nwd"
-CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES) + tuple(V2_VARIANTS) + tuple(P2_HAAR_NWD_BASES) + (REPVIT_PATCH,)
+REPVIT_P2_GUIDED = REPVIT_PATCH + "-guided"
+REPVIT_GUIDED_CLS = REPVIT_P2_GUIDED + "-cls"
+CHECKPOINT_RECIPE = FINAL_VARIANTS + ("repvit-pan",) + tuple(MCN_BASES) + tuple(V2_VARIANTS) + tuple(P2_HAAR_NWD_BASES) + (REPVIT_PATCH, REPVIT_P2_GUIDED, REPVIT_GUIDED_CLS)
 
 THESIS_REP_STAGES = (
     "repvit-thesis-backbone",
@@ -400,6 +402,28 @@ class Yolo11Head(Detect):
     legacy = False
 
 
+class P2ClassSkipHead(Yolo11Head):
+    """Expose shallow P2 evidence only to the fine-scale classification tower."""
+
+    def __init__(self, nc, ch):
+        super().__init__(nc, ch)
+        with torch.random.fork_rng(devices=[]):
+            self.cls_skip = nn.Conv2d(ch[0], ch[0], 1, bias=False)
+            nn.init.zeros_(self.cls_skip.weight)
+
+    def forward(self, inputs):
+        # Layer 2 is an auxiliary input, not an extra prediction scale.
+        features, lateral = inputs[:self.nl], inputs[self.nl]
+        outputs = []
+        for i, feature in enumerate(features):
+            cls_input = feature + self.cls_skip(lateral) if i == 0 else feature
+            outputs.append(torch.cat((self.cv2[i](feature), self.cv3[i](cls_input)), dim=1))
+        if self.training:
+            return outputs
+        decoded = self._inference(outputs)
+        return decoded if self.export else (decoded, outputs)
+
+
 def _feature_stage(block, channels, depth):
     return nn.Sequential(*(block(channels) for _ in range(depth)))
 
@@ -445,7 +469,7 @@ def _thesis_repvit_backbone(channels):
     return layers, taps, [widths[index] for index in taps]
 
 
-def _detector_graph(variant, channels, nc):
+def _detector_graph(variant, channels, nc, *, cls_skip=False):
     """Build the channels and routes shared by the reconstructed PAN models."""
     final_rep = variant == "repvit-final"
     if final_rep or variant == "repvit-pan":
@@ -598,14 +622,15 @@ def _detector_graph(variant, channels, nc):
     if variant in ("repvit", "repvit-thesis", REP_VIT_P4_BACKBONE, *REP_VIT_DROPPED_SCALES):
         attention = [AFCA(ch) for ch in detect_channels]
         outputs = [add(attention[index], outputs[index]) for index in kept]
-    head = Yolo11Head(nc, ch=detect_channels)
+    head_type = P2ClassSkipHead if cls_skip else Yolo11Head
+    head = head_type(nc, ch=detect_channels)
     head.stride = torch.tensor([4.0, 8.0, 16.0] if detect_p2 else [8.0, 16.0, 32.0])[kept]
     if dropped is not None:
         # Build the original head first to preserve tower widths and initialization.
         head.cv2 = nn.ModuleList(head.cv2[index] for index in kept)
         head.cv3 = nn.ModuleList(head.cv3[index] for index in kept)
         head.nl = len(kept)
-    add(head, outputs)
+    add(head, outputs + [backbone_p2] if cls_skip else outputs)
     return nn.Sequential(*layers), sorted(saved)
 
 
@@ -663,20 +688,22 @@ class ReproductionDetectionModel(DetectionModel):
         BaseModel.__init__(self)
         self.yaml = {"uavdet_variant": variant, "nc": nc, "ch": ch}
         self.task = "detect"
-        use_patch = variant == REPVIT_PATCH
+        cls_skip = variant == REPVIT_GUIDED_CLS
+        guided = cls_skip or variant == REPVIT_P2_GUIDED
+        use_patch = guided or variant == REPVIT_PATCH
         if use_patch:
             variant = REPVIT_PATCH_BASE
         variant = P2_HAAR_NWD_BASES.get(variant, variant)
         base = V2_VARIANTS.get(variant, variant)
         graph = "repvit-compact-conv" if variant == "compact-c3k2" else MCN_BASES.get(base, base)
-        self.model, self.save = _detector_graph(graph, ch, nc)
+        self.model, self.save = _detector_graph(graph, ch, nc, cls_skip=cls_skip)
         if base in MCN_BASES:
             # Keep the seed-matched base graph, including its original Detect routes.
             # These four fusions have the same indices but different input widths.
             for i in (9, 12, 15, 18):
                 if not isinstance(self.model[i], Concat):
                     raise ValueError(f"Expected a pyramid concatenation at layer {i}")
-                self._replace_stage(i, DynamicConcat())
+                self._replace_stage(i, P2GuidedConcat() if guided and i == 12 else DynamicConcat())
             # Only the original -a2-p4 control disables LL attention. The -ll
             # variant retains the complete V2 neck, including the same MLP.
             context = C3SFCE(
@@ -720,7 +747,7 @@ class ReproductionDetectionModel(DetectionModel):
     def init_criterion(self):
         criterion = super().init_criterion()
         variant = self.yaml.get("uavdet_variant")
-        if variant == REPVIT_PATCH or variant in P2_HAAR_NWD_BASES:
+        if variant in (REPVIT_PATCH, REPVIT_P2_GUIDED, REPVIT_GUIDED_CLS) or variant in P2_HAAR_NWD_BASES:
             old = criterion.assigner
             criterion.assigner = TinyNWDAssigner(
                 topk=old.topk, num_classes=old.num_classes, alpha=old.alpha, beta=old.beta, eps=old.eps

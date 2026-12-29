@@ -7,6 +7,38 @@ cd 'D:/大学课程/大创无人机/reproduction'
 python -m pip install -r requirements.txt
 ```
 
+## DUT 实验结果 · RepViT Guided-Cls
+
+在 Guided 的基础上，把骨干第 2 层的 P2 特征经 1×1 卷积送入 P2 分类塔。新增 1,024 个参数，框回归和其他尺度的输入保持不变。与 Guided 相比，DUT 测试集 mAP50 提高 0.5264 个百分点，mAP50–95 提高 0.0997 个百分点。
+
+| DUT 测试集 | 参数量 | mAP50 | mAP50–95 | Fitness |
+| --- | ---: | ---: | ---: | ---: |
+| Patch | 750,887 | 92.5173% | 61.8029% | 0.648743 |
+| Guided | 752,935 | 92.3984% | 61.9070% | 0.649561 |
+| **Guided-Cls** | 753,959 | 92.9249% | 62.0067% | 0.650985 |
+
+[本版权重](../weights/best.pt) · [测试指标](../weights/metrics.json)
+
+### RepViT Guided 的 P2 分类旁路
+
+参照 Guided，模型名为 `repvit-pan-mcn-v2-p2-haar-nwd-patch-guided-cls`。保留单处 Patch、Haar、Guided 和 TinyNWDAssigner。第 2 层的 32 通道特征通过零初始化的 1×1 卷积，直接加到第 13 层送给 P2 分类塔的输入。P2 框回归、P3、P4 不使用这条新通路。参数从 752,935 增加到 753,959。
+
+验证集按长边 640 等比缩放、补边，三个预测尺度各取 NMS 前分数最高的 64 个候选。在 1,352 张仅含一个目标且目标短边小于 8 像素的图中，用置信度 ≥ 0.05、IoU ≥ 0.50 统计至少一个候选命中，Patch 有 1,163 张，Guided 有 1,142 张。这个差异提示小目标的候选覆盖值得检查，不能据此推断测试 mAP 的成因。实验检验浅层信号能否提高 mAP50，同时跟踪 mAP50–95 和 Fitness。
+
+### 运行方式
+
+在独立实验目录中准备 DUT 数据及运行环境。仓库附带 [Guided 参照指标](references/repvit-pan-mcn-v2-p2-haar-nwd-patch-guided.json)，仅供生成对照表使用。
+
+执行 `python -u server/run_thesis_ablation.py --suite repvit-guided-cls-dut`。每组从头训练，使用两张空闲卡、100 轮、输入 640、总 batch 32、seed 0，验证集选取 best.pt，再双卡独立评估 DUT 测试集。本次独立测试覆盖 2,200 张图像。
+
+指标文件中的 `sha256` 对应仓库权重，`server_checkpoint_sha256` 对应原始权重。归档时把训练路径替换为相对路径，参数和预测结果经核对一致。`training_commit` 与 `reference_commit` 记录本地实验代码版本。
+
+## 历史对照 · Guided
+
+Guided 用骨干 P2 相对于 2×2 邻域均值的残差，校正第 12 层拼接前的 Haar 上采样特征。与 Patch 相比，mAP50 下降 0.119 个百分点，mAP50–95 提高 0.104 个百分点，Fitness 提高 0.000818。
+
+上轮参照提交为 `8c79a67`。在独立的运行目录准备 DUT 数据和运行环境，将参照提交中的 `weights/metrics.json` 放到 `references/repvit-pan-mcn-v2-p2-haar-nwd-patch.json`。执行 `python -u server/run_thesis_ablation.py --suite repvit-guided-dut`，分别等待两张空闲卡训练和测试。参照指标只用于比较，正式训练从头初始化。
+
 ## 数据准备
 
 本机两套主实验数据已经转换为 YOLO 格式。后续可直接指定 `--dataset dut` 或 `--dataset detfly`。Anti2 和 Anti-MUAV15 为扩展数据。
